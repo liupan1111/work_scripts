@@ -1,4 +1,4 @@
-# Case 6 · TP=2 本地 SSD KV 缓存性能测试
+# Case 7 · TP=2 本地 SSD KV 缓存性能测试
 
 [English](README.md) | 中文
 
@@ -6,24 +6,24 @@
 
 ## 环境和配置
 
-本文以 85 机器上的 `/test/venv` 为 Python 环境，用例目录为 `/workspaces/work_scripts-run/perf_test/case6-tp2-dram220-ssd1-nr_workers16`。其他环境需准备对应的模型、Python 依赖、两张 GPU 和本地 SSD。两个后端默认共用 GPU 0、1 和 API 端口 8000，分开运行。
+本文以 85 机器上的 `/test/venv` 为 Python 环境，用例目录为 `/workspaces/work_scripts-run/perf_test/case7-tp2-dram220-ssd1-nr_workers16`。其他环境需准备对应的模型、Python 依赖、两张 GPU 和本地 SSD。两个后端默认共用 GPU 0、1 和 API 端口 8000，分开运行。
 
 | 需要核对的内容 | 修改位置和说明 |
 | --- | --- |
 | Python 环境 | 启动服务和压测前激活 Python 环境。16K 脚本和服务启动脚本还直接引用了 `/test/venv/bin`，其余三个单场景脚本使用 `PATH` 中的 `evalscope`。环境迁移时同步调整脚本路径和激活命令。 |
 | 模型和 API | 两个 vLLM 启动脚本均以 `deepseek-14b` 提供 DeepSeek-R1-Distill-Qwen-14B 服务。压测使用与服务模型匹配的 tokenizer。默认地址为 `http://192.168.255.85:8000/v1/chat/completions`。核对 16K 脚本的 `TEST_URL`、`MODEL`、`TOKENIZER_PATH`，以及单场景脚本的 `url`、`model` 和 `tokenizer_path`。 |
 | LMCache 启动 | 两个 I/O metrics 包装脚本的 `LMCACHE_ROOT` 和 `PYTHON_BIN` 分别指向 LMCache 0.5.3 定制源码和对应解释器。服务端包装脚本会校验指标模块和 Python 3.12 原生扩展。服务端端口 5555 需与 vLLM 的 `lmcache.mp.port` 一致。 |
-| LMCache 缓存 | `lmcache/start_lmcache.sh` 设置 `--l1-size-gb 220`。文件系统适配器配置 16 个 worker、Direct I/O 和持久化，缓存目录为 `/test/data_disk/case6-lmcache`。 |
-| YRCache | `yrcache/yrcache.yaml` 设置 `nr_workers: 16`、`max_cpu_memory_size: 125`、`reserve_memory_size: 15`。本地盘缓存启用 Direct I/O，配置项为 `/test/data_disk_1/case6-yrcache:100`。共享存储缓存已关闭。 |
+| LMCache 缓存 | `lmcache/start_lmcache.sh` 设置 `--l1-size-gb 220`。文件系统适配器配置 16 个 worker、Direct I/O 和持久化，缓存目录为 `/test/data_disk/case7-lmcache`。 |
+| YRCache | `yrcache/yrcache.yaml` 设置 `nr_workers: 16`、`max_cpu_memory_size: 125`、`reserve_memory_size: 15`。本地盘缓存启用 Direct I/O，配置项为 `/test/data_disk_1/case7-yrcache:100`。共享存储缓存已关闭。 |
 
 ## 清理测试缓存目录
 
-先停止之前的测试实例，确认以下两个路径都是 Case 6 专用缓存目录。清理在首轮预埋前执行一次。两个后端各自保留首轮落盘的数据，供重启后重放使用。
+先停止之前的测试实例，确认以下两个路径都是 Case 7 专用缓存目录。清理在首轮预埋前执行一次。两个后端各自保留首轮落盘的数据，供重启后重放使用。
 
 ```bash
-mkdir -p /test/data_disk/case6-lmcache /test/data_disk_1/case6-yrcache
-find /test/data_disk/case6-lmcache -xdev -mindepth 1 -delete
-find /test/data_disk_1/case6-yrcache -xdev -mindepth 1 -delete
+mkdir -p /test/data_disk/case7-lmcache /test/data_disk_1/case7-yrcache
+find /test/data_disk/case7-lmcache -xdev -mindepth 1 -delete
+find /test/data_disk_1/case7-yrcache -xdev -mindepth 1 -delete
 ```
 
 ## 1. 执行 EvalScope 压测
@@ -39,7 +39,7 @@ find /test/data_disk_1/case6-yrcache -xdev -mindepth 1 -delete
 
 ```bash
 source /test/venv/bin/activate
-cd /workspaces/work_scripts-run/perf_test/case6-tp2-dram220-ssd1-nr_workers16
+cd /workspaces/work_scripts-run/perf_test/case7-tp2-dram220-ssd1-nr_workers16
 curl -f http://192.168.255.85:8000/v1/models
 
 bash evalscope/n64-16k-c3-prestress_test.sh
@@ -56,7 +56,7 @@ deactivate
 
 ```bash
 source /test/venv/bin/activate
-cd /workspaces/work_scripts-run/perf_test/case6-tp2-dram220-ssd1-nr_workers16
+cd /workspaces/work_scripts-run/perf_test/case7-tp2-dram220-ssd1-nr_workers16
 bash lmcache/start_lmcache_io_metrics.sh
 ```
 
@@ -64,7 +64,7 @@ bash lmcache/start_lmcache_io_metrics.sh
 
 ```bash
 source /test/venv/bin/activate
-cd /workspaces/work_scripts-run/perf_test/case6-tp2-dram220-ssd1-nr_workers16
+cd /workspaces/work_scripts-run/perf_test/case7-tp2-dram220-ssd1-nr_workers16
 PATH="/test/venv/bin:$PATH" bash lmcache/start_lmcache_vllm_io_metrics.sh
 ```
 
@@ -88,7 +88,7 @@ ps -eo pid,ppid,args --forest | grep -E '[v]llm serve|[l]mcache server'
 
 ```bash
 source /test/venv/bin/activate
-cd /workspaces/work_scripts-run/perf_test/case6-tp2-dram220-ssd1-nr_workers16
+cd /workspaces/work_scripts-run/perf_test/case7-tp2-dram220-ssd1-nr_workers16
 mkdir -p /test/yrcache_export
 bash yrcache/start_yrcache_vllm_1_9.sh
 ```
