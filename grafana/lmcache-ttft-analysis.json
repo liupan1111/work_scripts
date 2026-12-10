@@ -451,22 +451,22 @@
         },
         {
           "expr": "sum by (service_name) (rate(vllm:request_scheduler_dispatch_seconds_sum{service_name=~\"$service_name\"}[$__rate_interval])) / sum by (service_name) (rate(vllm:request_scheduler_dispatch_seconds_count{service_name=~\"$service_name\"}[$__rate_interval]))",
-          "legendFormat": "请求分发到 Worker 前",
+          "legendFormat": "Prefill（分发到 Worker 前）",
           "refId": "F"
         },
         {
           "expr": "sum by (service_name) (rate(vllm:request_prefill_forward_active_seconds_sum{service_name=~\"$service_name\"}[$__rate_interval])) / sum by (service_name) (rate(vllm:request_prefill_forward_active_seconds_count{service_name=~\"$service_name\"}[$__rate_interval]))",
-          "legendFormat": "请求计算",
+          "legendFormat": "Prefill（GPU 计算）",
           "refId": "G"
         },
         {
           "expr": "sum by (service_name) (rate(vllm:request_prefill_inter_step_gap_seconds_sum{service_name=~\"$service_name\"}[$__rate_interval])) / sum by (service_name) (rate(vllm:request_prefill_inter_step_gap_seconds_count{service_name=~\"$service_name\"}[$__rate_interval]))",
-          "legendFormat": "step内准备和step间等待",
+          "legendFormat": "Prefill（step 内准备和 step 间等待）",
           "refId": "H"
         },
         {
           "expr": "sum by (service_name) (rate(vllm:request_first_token_postprocess_seconds_sum{service_name=~\"$service_name\"}[$__rate_interval])) / sum by (service_name) (rate(vllm:request_first_token_postprocess_seconds_count{service_name=~\"$service_name\"}[$__rate_interval]))",
-          "legendFormat": "首token输出处理",
+          "legendFormat": "Prefill（首 token 输出处理）",
           "refId": "I"
         }
       ],
@@ -574,22 +574,22 @@
         },
         {
           "expr": "histogram_quantile(0.99, sum by (le, service_name) (rate(vllm:request_scheduler_dispatch_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "请求分发到 Worker 前",
+          "legendFormat": "Prefill（分发到 Worker 前）",
           "refId": "F"
         },
         {
           "expr": "histogram_quantile(0.99, sum by (le, service_name) (rate(vllm:request_prefill_forward_active_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "请求计算",
+          "legendFormat": "Prefill（GPU 计算）",
           "refId": "G"
         },
         {
           "expr": "histogram_quantile(0.99, sum by (le, service_name) (rate(vllm:request_prefill_inter_step_gap_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "step内准备和step间等待",
+          "legendFormat": "Prefill（step 内准备和 step 间等待）",
           "refId": "H"
         },
         {
           "expr": "histogram_quantile(0.99, sum by (le, service_name) (rate(vllm:request_first_token_postprocess_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "首token输出处理",
+          "legendFormat": "Prefill（首 token 输出处理）",
           "refId": "I"
         }
       ],
@@ -697,22 +697,22 @@
         },
         {
           "expr": "histogram_quantile(0.9999, sum by (le, service_name) (rate(vllm:request_scheduler_dispatch_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "请求分发到 Worker 前",
+          "legendFormat": "Prefill（分发到 Worker 前）",
           "refId": "F"
         },
         {
           "expr": "histogram_quantile(0.9999, sum by (le, service_name) (rate(vllm:request_prefill_forward_active_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "请求计算",
+          "legendFormat": "Prefill（GPU 计算）",
           "refId": "G"
         },
         {
           "expr": "histogram_quantile(0.9999, sum by (le, service_name) (rate(vllm:request_prefill_inter_step_gap_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "step内准备和step间等待",
+          "legendFormat": "Prefill（step 内准备和 step 间等待）",
           "refId": "H"
         },
         {
           "expr": "histogram_quantile(0.9999, sum by (le, service_name) (rate(vllm:request_first_token_postprocess_seconds_bucket{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "首token输出处理",
+          "legendFormat": "Prefill（首 token 输出处理）",
           "refId": "I"
         }
       ],
