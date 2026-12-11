@@ -90,7 +90,7 @@ build_flush_command() {
 evalscope_3() {
     local -a FLUSH_ROW=(
         # 请求数  并发  最小输入  最大输入  最小输出  最大输出  seed  数据偏移
-          10      10    8192      8192      160       200       1234  0
+          10      10    8192      8192      1         1         1234  0
     )
     local use_row=${3:-build_flush_command}
     [[ $1 == flush ]] || die "evalscope_3 不支持阶段：$1"
@@ -101,7 +101,7 @@ evalscope_3() {
 evalscope_4() {
     local -a FLUSH_ROW=(
         # 请求数  并发  最小输入  最大输入  最小输出  最大输出  seed  数据偏移
-          44      10    8192      8192      160       200       1234  0
+          44      10    8192      8192      1         1         1234  0
     )
     local use_row=${3:-build_flush_command}
     [[ $1 == flush ]] || die "evalscope_4 不支持阶段：$1"
@@ -113,7 +113,7 @@ evalscope_4() {
 run_case_1() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '1   100     112     12      8           16        1   64      16384  100   3     42    [0]  [0]   [1]'
+         '1   100     112     12      8           16        1   64      16384  1     3     42    [0]  [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -194,7 +194,7 @@ case_1_steps() {
 run_case_2() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '2   220     232     12      8           16        1   64      16384  100   3     42    [0]    [0]   [1]'
+         '2   220     232     12      8           16        1   64      16384  1     3     42    [0]    [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -278,7 +278,7 @@ case_2_steps() {
 run_case_3() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '3   100     112     12      16          16        1   64      16384  100   3     42    [0]  [0]   [1]'
+         '3   100     112     12      16          16        1   64      16384  1     3     42    [0]  [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -359,7 +359,7 @@ case_3_steps() {
 run_case_4() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '4   220     232     12      16          16        1   64      16384  100   3     42    [0]    [0]   [1]'
+         '4   220     232     12      16          16        1   64      16384  1     3     42    [0]    [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -444,7 +444,7 @@ run_case_5() {
     local TRACK_SSD_READS=1
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '5   220     232     12      16          16        1   64      16384  100   3     42    [0]  [0]   [1]'
+         '5   220     232     12      16          16        1   64      16384  1     3     42    [0]  [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -516,7 +516,7 @@ case_5_steps() {
 run_case_6() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '6   220     232     12      -           16        1   64      16384  100   3     42    [0]  []    []'
+         '6   220     232     12      -           16        1   64      16384  1     3     42    [0]  []    []'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -588,7 +588,7 @@ case_6_steps() {
 run_case_7() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '7   220     125     15      16          16        2   64      16384  100   3     42    [0,1]  [0]   [1]'
+         '7   220     125     15      16          16        2   64      16384  1     3     42    [0,1]  [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
@@ -669,7 +669,7 @@ case_7_steps() {
 run_case_8() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   最大输出  最小输出  并发  seed  GPU  LM盘  YR盘
-         '8   220     232     12      -           16        1   32      16000  200       160       3     5700  [0]  []    []'
+         '8   220     232     12      -           16        1   32      16000  1         1         3     5700  [0]  []    []'
     )
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS TP REQUESTS
     local INPUT_TOKENS OUTPUT_TOKENS MIN_OUTPUT_TOKENS CONCURRENCY SEED CASE_GPU_IDS LM_DISK_IDS YR_DISK_IDS
@@ -736,7 +736,7 @@ case_8_steps() {
 run_case_9() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   最大输出  最小输出  并发  seed  GPU    LM盘  YR盘
-         '9   220     125     15      -           16        2   32      16000  200       160       16    5700  [0,1]  []    []'
+         '9   220     125     15      -           16        2   32      16000  1         1         16    5700  [0,1]  []    []'
     )
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS TP REQUESTS
     local INPUT_TOKENS OUTPUT_TOKENS MIN_OUTPUT_TOKENS CONCURRENCY SEED CASE_GPU_IDS LM_DISK_IDS YR_DISK_IDS
@@ -801,7 +801,7 @@ case_9_steps() {
 run_case_10() {
     local -a CASE_ROWS=(
         # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
-         '10  120     120     10      8           16        1   192     16384  1     3     42    [0]  [0]   [1]'
+         '10  120     120     10      16          16        1   192     16384  1     3     42    [0]  [0]   [1]'
     )
     local CHUNK_SIZE=256
     local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
