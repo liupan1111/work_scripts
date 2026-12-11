@@ -1181,7 +1181,7 @@ usage() {
   --backend <名称>    只测试指定后端，可选 lmcache 或 yrcache。
   --measure-only-from <上次结果目录>
                       复用上次完整运行保留的 SSD 缓存，只执行测量轮，结果另存。
-                      支持 Case 1、2、4、7、10，默认选执行列表中的这些 Case。
+                      支持 Case 1、2、4、7、10。默认从执行列表中选择来源批次已有的 SSD 重放用例。
   --verify            执行各 Case 的验收并采集所需指标。默认仅运行负载、记录性能。
   --dry-run           校验来源和配置，预览压测命令与执行顺序。
   --cleanup-cache     停服后清理本次创建的 KV 缓存，默认保留。不能与只测量同时使用。
@@ -2645,8 +2645,11 @@ main() {
     elif [[ -n $MEASURE_SOURCE ]]; then
         selected_cases=()
         for case_id in "${CASES_TO_RUN[@]}"; do
-            supports_ssd_replay "$case_id" && selected_cases+=("$case_id")
+            if supports_ssd_replay "$case_id" && [[ -d "$MEASURE_SOURCE/case$case_id" ]]; then
+                selected_cases+=("$case_id")
+            fi
         done
+        (( ${#selected_cases[@]} )) || die "来源批次 $MEASURE_SOURCE 中没有与默认执行列表匹配的 SSD 重放用例"
     fi
     (( ${#selected_cases[@]} )) || die "没有可执行的 Case，请检查 --case 和 CASES_TO_RUN"
     for case_id in "${selected_cases[@]}"; do
