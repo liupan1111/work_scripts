@@ -1295,6 +1295,10 @@
           <option value="ttft-desc">按 TTFT 降序</option>
           <option value="prompt-desc">按 prompt token 降序</option>
         </select>
+        <select class="select-input" id="connectorModeSelect" aria-label="Connector 接口语义">
+          <option value="lmcache">LMCache 接口语义</option>
+          <option value="yrcache">YRCache 接口语义</option>
+        </select>
         <div class="toolbar-spacer"></div>
         <div class="zoom-control">
           <button class="button quiet icon-only" id="zoomOutButton" type="button" title="缩小时间轴" aria-label="缩小时间轴">
@@ -1466,6 +1470,10 @@
       const RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX = ":retrieve-uncompleted";
       const PREFETCH_TRIGGER_TIMESTAMP_SUFFIX = ":prefetch-trigger";
       const PREFETCH_COMPLETION_TIMESTAMP_SUFFIX = ":prefetch-completed";
+      const CONNECTOR_MODES = Object.freeze({
+        LMCACHE: "lmcache",
+        YRCACHE: "yrcache"
+      });
 
       const state = {
         records: [],
@@ -1481,6 +1489,7 @@
         labelWidth: 310,
         axisHeight: 42,
         sort: "arrival",
+        connectorMode: CONNECTOR_MODES.LMCACHE,
         query: "",
         timestampDefinitions: [...BASE_TIMESTAMP_DEFINITIONS],
         connectorTimestampDefinitions: [],
@@ -1519,6 +1528,10 @@
 
       function connectorTimestampKey(scope, interfaceName) {
         return `connector:${normalizedConnectorScope(scope)}:${interfaceName}`;
+      }
+
+      function usesYRCacheInterfaceSemantics() {
+        return state.connectorMode === CONNECTOR_MODES.YRCACHE;
       }
 
       function connectorCallRetrieveRequestIds(call) {
@@ -1770,83 +1783,87 @@
             connectorInterfaceTriggersRetrieve(interfaceName);
           const isRetrieveCompletionInterface =
             connectorInterfaceCompletesRetrieve(interfaceName);
-          if (isRetrieveTriggerInterface) {
-            [
-              {
-                key: `${key}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
-                eventKind: "retrieve_trigger"
-              },
-              {
-                key: `${key}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`,
-                eventKind: "retrieve_not_triggered"
-              }
-            ].forEach((definition) => {
-              if (!uniqueCalls.has(definition.key)) {
-                uniqueCalls.set(definition.key, {
-                  key: definition.key,
-                  scope,
-                  interfaceName,
-                  eventKind: definition.eventKind
-                });
-              }
-            });
-          } else if (isRetrieveCompletionInterface) {
-            [
-              {
-                key: `${key}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
-                eventKind: "retrieve_completed"
-              },
-              {
-                key: `${key}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`,
-                eventKind: "retrieve_uncompleted"
-              }
-            ].forEach((definition) => {
-              if (!uniqueCalls.has(definition.key)) {
-                uniqueCalls.set(definition.key, {
-                  key: definition.key,
-                  scope,
-                  interfaceName,
-                  eventKind: definition.eventKind
-                });
-              }
-            });
-          } else if (!uniqueCalls.has(key)) {
-            uniqueCalls.set(key, {
-              key,
+          const addDefinition = (definitionKey, eventKind) => {
+            if (uniqueCalls.has(definitionKey)) {
+              return;
+            }
+            uniqueCalls.set(definitionKey, {
+              key: definitionKey,
               scope,
               interfaceName,
-              eventKind: "call"
+              eventKind
             });
+          };
+          const yrcacheSemantics = usesYRCacheInterfaceSemantics();
+
+          if (
+            yrcacheSemantics
+            && connectorInterfaceTracksPrefetch(interfaceName)
+          ) {
+            addDefinition(key, "call");
+            if (connectorCallPrefetchTriggerRequestIds(call).length) {
+              addDefinition(
+                `${key}${PREFETCH_TRIGGER_TIMESTAMP_SUFFIX}`,
+                "prefetch_trigger"
+              );
+            }
+            return;
+          }
+
+          if (yrcacheSemantics && isRetrieveTriggerInterface) {
+            addDefinition(key, "call");
+            return;
+          }
+
+          if (yrcacheSemantics && isRetrieveCompletionInterface) {
+            addDefinition(key, "call");
+            if (connectorCallCompletedRetrieveRequestIds(call).length) {
+              addDefinition(
+                `${key}${PREFETCH_COMPLETION_TIMESTAMP_SUFFIX}`,
+                "prefetch_completed"
+              );
+            }
+            return;
+          }
+
+          if (isRetrieveTriggerInterface) {
+            addDefinition(
+              `${key}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
+              "retrieve_trigger"
+            );
+            addDefinition(
+              `${key}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`,
+              "retrieve_not_triggered"
+            );
+          } else if (isRetrieveCompletionInterface) {
+            addDefinition(
+              `${key}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
+              "retrieve_completed"
+            );
+            addDefinition(
+              `${key}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`,
+              "retrieve_uncompleted"
+            );
+          } else {
+            addDefinition(key, "call");
           }
           if (
             connectorInterfaceTracksPrefetch(interfaceName)
             && connectorCallPrefetchTriggerRequestIds(call).length
           ) {
-            const prefetchTriggerKey =
-              `${key}${PREFETCH_TRIGGER_TIMESTAMP_SUFFIX}`;
-            if (!uniqueCalls.has(prefetchTriggerKey)) {
-              uniqueCalls.set(prefetchTriggerKey, {
-                key: prefetchTriggerKey,
-                scope,
-                interfaceName,
-                eventKind: "prefetch_trigger"
-              });
-            }
+            addDefinition(
+              `${key}${PREFETCH_TRIGGER_TIMESTAMP_SUFFIX}`,
+              "prefetch_trigger"
+            );
           }
           if (
             connectorInterfaceTracksPrefetch(interfaceName)
             && connectorCallCompletedPrefetchRequestIds(call).length
           ) {
-            const prefetchCompletionKey =
-              `${key}${PREFETCH_COMPLETION_TIMESTAMP_SUFFIX}`;
-            if (!uniqueCalls.has(prefetchCompletionKey)) {
-              uniqueCalls.set(prefetchCompletionKey, {
-                key: prefetchCompletionKey,
-                scope,
-                interfaceName,
-                eventKind: "prefetch_completed"
-              });
-            }
+            addDefinition(
+              `${key}${PREFETCH_COMPLETION_TIMESTAMP_SUFFIX}`,
+              "prefetch_completed"
+            );
           }
         });
 
@@ -1881,11 +1898,6 @@
             call.eventKind === "retrieve_uncompleted";
           const triggersPrefetch = call.eventKind === "prefetch_trigger";
           const completesPrefetch = call.eventKind === "prefetch_completed";
-          const allCallSuffix =
-            call.interfaceName === "get_num_new_matched_tokens" &&
-            call.eventKind === "call"
-              ? "\uFF08\u6240\u6709\u8c03\u7528\u70b9\uFF09"
-              : "";
           const retrieveTriggerSuffix = triggersRetrieve
             ? "（触发 RETRIEVE）"
             : "";
@@ -1904,6 +1916,25 @@
           const prefetchCompletionSuffix = completesPrefetch
             ? "（感知 prefetch 完成）"
             : "";
+          const yrcacheSemantics = usesYRCacheInterfaceSemantics();
+          const semanticSuffix = yrcacheSemantics
+            ? call.eventKind === "prefetch_trigger"
+              ? "（触发 prefetch）"
+              : call.eventKind === "prefetch_completed"
+                ? "（感知 prefetch 完成）"
+                : call.interfaceName === "get_finished"
+                  && call.eventKind === "call"
+                  ? "（所有调用点）"
+                  : call.interfaceName === "get_num_new_matched_tokens"
+                    && call.eventKind === "call"
+                    ? "（所有调用点）"
+                  : ""
+            : `${retrieveTriggerSuffix}${retrieveNotTriggeredSuffix}${retrieveCompletionSuffix}${retrieveUncompletedSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}${
+              call.interfaceName === "get_num_new_matched_tokens"
+              && call.eventKind === "call"
+                ? "（所有调用点）"
+                : ""
+            }`;
           const markerGroup =
             normalizedConnectorScope(call.scope) === "scheduler"
               ? "schedulerInterface"
@@ -1911,7 +1942,7 @@
           nextMarkerNumbers[markerGroup] += 1;
           return {
             key: call.key,
-            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${allCallSuffix}${retrieveTriggerSuffix}${retrieveNotTriggeredSuffix}${retrieveCompletionSuffix}${retrieveUncompletedSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}`,
+            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${semanticSuffix}`,
             markerGroup,
             markerColor: TIMESTAMP_MARKER_GROUPS[markerGroup].color,
             markerNumber: nextMarkerNumbers[markerGroup],
@@ -1958,6 +1989,7 @@
         parseNotice: document.getElementById("parseNotice"),
         searchInput: document.getElementById("searchInput"),
         sortSelect: document.getElementById("sortSelect"),
+        connectorModeSelect: document.getElementById("connectorModeSelect"),
         timestampOptions: document.getElementById("timestampOptions"),
         selectAllTimestampsButton: document.getElementById("selectAllTimestampsButton"),
         clearTimestampsButton: document.getElementById("clearTimestampsButton"),
@@ -2447,17 +2479,6 @@
             isRetrieveTriggerInterface && !triggersRetrieve;
           const doesNotCompleteRetrieve =
             isRetrieveCompletionInterface && !completesRetrieve;
-          const key = triggersRetrieve
-            ? `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`
-            : doesNotTriggerRetrieve
-              ? `${baseKey}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`
-            : completesRetrieve
-              ? `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`
-            : doesNotCompleteRetrieve
-              ? `${baseKey}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`
-            : triggersPrefetch
-              ? prefetchTriggerKey
-              : baseKey;
           const retrieveTriggerRequestIds =
             connectorCallRetrieveRequestIds(call);
           const completedRetrieveRequestIds =
@@ -2466,89 +2487,161 @@
             connectorCallPrefetchTriggerRequestIds(call);
           const completedPrefetchRequestIds =
             connectorCallCompletedPrefetchRequestIds(call);
-          const retrieveTriggerSuffix = triggersRetrieve
-            ? " · 触发当前请求的 RETRIEVE"
-            : "";
-          const retrieveNotTriggeredSuffix = doesNotTriggerRetrieve
-            ? " · 未触发当前请求的 RETRIEVE"
-            : "";
-          const retrieveCompletionSuffix = completesRetrieve
-            ? " · 感知当前请求的 RETRIEVE 完成"
-            : "";
-          const retrieveUncompletedSuffix = doesNotCompleteRetrieve
-            ? " · 当前请求的 RETRIEVE 未完成"
-            : "";
-          const prefetchTriggerSuffix = triggersPrefetch
-            ? " · 触发当前请求的 prefetch"
-            : "";
-          const prefetchCompletionSuffix = completesPrefetch
-            ? " · 感知 prefetch 完成"
-            : "";
-          const startLabel = `${connectorScopeLabel(scope)} · ${interfaceName}${retrieveTriggerSuffix}${retrieveNotTriggeredSuffix}${prefetchTriggerSuffix}`;
-          const endLabel = `${connectorScopeLabel(scope)} · ${interfaceName}${retrieveCompletionSuffix}${retrieveUncompletedSuffix}${prefetchCompletionSuffix}`;
           const durationSeconds = finiteNumber(call.duration_s)
             ? call.duration_s
             : 0;
-          // One connector call can both trigger prefetch and observe its completion.
-          if (
-            !isRetrieveCompletionInterface
-            && (!completesPrefetch || triggersPrefetch)
-          ) {
-            add(key, call.started_wall_s, {
+          const addCallStart = (eventKey, eventPhase, label, semantic = {}) => {
+            add(eventKey, call.started_wall_s, {
               scope: "connector",
               connectorScope: scope,
               interface: interfaceName,
               connectorCallIndex: index,
               callOwnerRequestId: ownerRequestId,
               getFinishedRound: call.call_index,
-              eventPhase: "开始",
+              eventPhase,
               durationSeconds,
-              retrieveTriggered: triggersRetrieve,
-              retrieveNotTriggered: doesNotTriggerRetrieve,
-              retrieveTriggerRequestIds,
-              retrieveCompleted: false,
-              retrieveUncompleted: false,
-              prefetchTriggered: triggersPrefetch,
-              prefetchTriggerRequestIds,
-              prefetchCompleted: false,
-              completedPrefetchRequestIds,
-              label: `${startLabel} · 开始`
+              ...semantic,
+              label
             });
+          };
+          if (usesYRCacheInterfaceSemantics()) {
+            if (interfaceName === "get_num_new_matched_tokens") {
+              addCallStart(
+                baseKey,
+                "所有调用点",
+                `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`
+              );
+              if (triggersPrefetch) {
+                addCallStart(
+                  prefetchTriggerKey,
+                  "触发 prefetch",
+                  `${connectorScopeLabel(scope)} · ${interfaceName}（触发 prefetch）`,
+                  {
+                    prefetchTriggered: true,
+                    prefetchTriggerRequestIds,
+                    prefetchCompleted: false,
+                    completedPrefetchRequestIds
+                  }
+                );
+              }
+              return;
+            }
+            if (interfaceName === "start_load_kv") {
+              addCallStart(
+                baseKey,
+                "调用",
+                `${connectorScopeLabel(scope)} · ${interfaceName}`
+              );
+              return;
+            }
+            if (interfaceName === "get_finished") {
+              addCallStart(
+                baseKey,
+                "所有调用点",
+                `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`
+              );
+              if (completesRetrieve) {
+                addCallStart(
+                  prefetchCompletionKey,
+                  "感知 prefetch 完成",
+                  `${connectorScopeLabel(scope)} · ${interfaceName}（感知 prefetch 完成）`,
+                  {
+                    prefetchTriggered: false,
+                    prefetchCompleted: true,
+                    completedPrefetchRequestIds:
+                      completedRetrieveRequestIds
+                  }
+                );
+              }
+              return;
+            }
           }
-          if (
-            isRetrieveTriggerInterface
-            || (triggersPrefetch && !completesPrefetch)
-          ) {
+
+          if (isRetrieveCompletionInterface) {
+            const completionKey = completesRetrieve
+              ? `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`
+              : `${baseKey}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`;
+            const eventPhase = completesRetrieve
+              ? "感知 RETRIEVE 完成"
+              : "RETRIEVE 未完成";
+            addCallStart(
+              completionKey,
+              eventPhase,
+              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              {
+                retrieveTriggered: false,
+                retrieveNotTriggered: false,
+                retrieveTriggerRequestIds,
+                retrieveCompleted: completesRetrieve,
+                retrieveUncompleted: doesNotCompleteRetrieve,
+                completedRetrieveRequestIds
+              }
+            );
             return;
           }
-          const endKey = completesRetrieve
-            ? `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`
-            : doesNotCompleteRetrieve
-              ? `${baseKey}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`
-            : completesPrefetch
-              ? prefetchCompletionKey
-              : key;
-          add(endKey, call.ended_wall_s, {
-            scope: "connector",
-            connectorScope: scope,
-            interface: interfaceName,
-            connectorCallIndex: index,
-            callOwnerRequestId: ownerRequestId,
-            getFinishedRound: call.call_index,
-            eventPhase: "结束",
-            durationSeconds,
-            retrieveTriggered: triggersRetrieve,
-            retrieveNotTriggered: doesNotTriggerRetrieve,
-            retrieveTriggerRequestIds,
-            retrieveCompleted: completesRetrieve,
-            retrieveUncompleted: doesNotCompleteRetrieve,
-            completedRetrieveRequestIds,
-            prefetchTriggered: triggersPrefetch,
-            prefetchTriggerRequestIds,
-            prefetchCompleted: completesPrefetch,
-            completedPrefetchRequestIds,
-            label: `${endLabel} · 结束`
-          });
+
+          if (isRetrieveTriggerInterface) {
+            const triggerKey = triggersRetrieve
+              ? `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`
+              : `${baseKey}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`;
+            const eventPhase = triggersRetrieve
+              ? "触发 RETRIEVE"
+              : "未触发 RETRIEVE";
+            addCallStart(
+              triggerKey,
+              eventPhase,
+              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              {
+                retrieveTriggered: triggersRetrieve,
+                retrieveNotTriggered: doesNotTriggerRetrieve,
+                retrieveTriggerRequestIds,
+                retrieveCompleted: false,
+                retrieveUncompleted: false
+              }
+            );
+            return;
+          }
+
+          if (interfaceName === "get_num_new_matched_tokens") {
+            addCallStart(
+              baseKey,
+              "所有调用点",
+              `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`
+            );
+            if (triggersPrefetch) {
+              addCallStart(
+                prefetchTriggerKey,
+                "触发 prefetch",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 触发 prefetch`,
+                {
+                  prefetchTriggered: true,
+                  prefetchTriggerRequestIds,
+                  prefetchCompleted: false,
+                  completedPrefetchRequestIds
+                }
+              );
+            }
+            if (completesPrefetch) {
+              addCallStart(
+                prefetchCompletionKey,
+                "感知 prefetch 完成",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 感知 prefetch 完成`,
+                {
+                  prefetchTriggered: false,
+                  prefetchTriggerRequestIds,
+                  prefetchCompleted: true,
+                  completedPrefetchRequestIds
+                }
+              );
+            }
+            return;
+          }
+
+          addCallStart(
+            baseKey,
+            "调用",
+            `${connectorScopeLabel(scope)} · ${interfaceName}`
+          );
           });
 
           cached = {
@@ -2853,7 +2946,10 @@
             return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · RETRIEVE 未完成`;
           }
           if (event.prefetchCompleted) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · prefetch 完成`;
+            const phase = usesYRCacheInterfaceSemantics()
+              ? "感知 prefetch 完成"
+              : "prefetch 完成";
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · ${phase}`;
           }
           if (event.prefetchTriggered) {
             return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 prefetch`;
@@ -3885,26 +3981,36 @@
             const durationSeconds = finiteNumber(call.duration_s)
               ? call.duration_s
               : 0;
-            const retrieveTriggerSummary = triggersRetrieve
+            const yrcacheSemantics = usesYRCacheInterfaceSemantics();
+            const retrieveTriggerSummary = !yrcacheSemantics && triggersRetrieve
               ? `start_load_kv 触发 RETRIEVE（本批 ${connectorCallRetrieveRequestIds(call).length} 个请求）`
               : "";
             const retrieveNotTriggeredSummary =
-              interfaceName === "start_load_kv" && !triggersRetrieve
+              !yrcacheSemantics
+              && interfaceName === "start_load_kv"
+              && !triggersRetrieve
                 ? "start_load_kv 未触发 RETRIEVE"
                 : "";
-            const retrieveCompletionSummary = completesRetrieve
+            const retrieveCompletionSummary =
+              !yrcacheSemantics && completesRetrieve
               ? `get_finished 感知 RETRIEVE 完成（本批 ${connectorCallCompletedRetrieveRequestIds(call).length} 个请求）`
               : "";
             const retrieveUncompletedSummary =
-              interfaceName === "get_finished" && !completesRetrieve
+              !yrcacheSemantics
+              && interfaceName === "get_finished"
+              && !completesRetrieve
                 ? "get_finished 的 RETRIEVE 未完成"
                 : "";
             const prefetchTriggerSummary = triggersPrefetch
               ? `调用 get_num_new_matched_tokens 触发 prefetch（本批 ${connectorCallPrefetchTriggerRequestIds(call).length} 个请求）`
               : "";
-            const prefetchCompletionSummary = completesPrefetch
-              ? `调用 get_num_new_matched_tokens 感知 prefetch 完成（本批 ${connectorCallCompletedPrefetchRequestIds(call).length} 个请求）`
-              : "";
+            const prefetchCompletionSummary = yrcacheSemantics
+              ? interfaceName === "get_finished" && completesRetrieve
+                ? `get_finished 感知 prefetch 完成（本批 ${connectorCallCompletedRetrieveRequestIds(call).length} 个请求）`
+                : ""
+              : completesPrefetch
+                ? `调用 get_num_new_matched_tokens 感知 prefetch 完成（本批 ${connectorCallCompletedPrefetchRequestIds(call).length} 个请求）`
+                : "";
             return `
               <tr>
                 <th>
@@ -4045,6 +4151,7 @@
         state.brush = null;
         state.query = "";
         state.sort = "arrival";
+        state.connectorMode = elements.connectorModeSelect.value;
         state.zoom = 1;
         elements.searchInput.value = "";
         elements.sortSelect.value = "arrival";
@@ -4142,6 +4249,15 @@
         state.sort = elements.sortSelect.value;
         renderAll();
         elements.timelineViewport.scrollTop = 0;
+      });
+
+      elements.connectorModeSelect.addEventListener("change", () => {
+        state.connectorMode = elements.connectorModeSelect.value;
+        if (state.records.length) {
+          updateConnectorTimestampDefinitions(state.records);
+          renderAll();
+          renderRequestDetailWindow();
+        }
       });
 
       renderTimestampControls();
@@ -4509,6 +4625,7 @@
             viewStartRelative: state.viewStart - state.t0,
             viewEndRelative: state.viewEnd - state.t0,
             zoom: state.zoom,
+            connectorMode: state.connectorMode,
             visibleTimestamps: [...state.visibleTimestampKeys],
             connectorTimestamps: state.connectorTimestampDefinitions.map((definition) => ({
               key: definition.key,
