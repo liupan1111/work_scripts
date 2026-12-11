@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 # 默认执行的 Case 编号，按从左到右的顺序运行。
-CASES_TO_RUN=(1 2 4 5 6 7 8 9)
+CASES_TO_RUN=(1 2 4 5 6 7 8 9 10)
 
 # 同一实例上两轮 EvalScope 负载之间的静默时间。
 readonly PHASE_GAP_SECONDS=90
@@ -716,6 +716,86 @@ case_9_steps() {
 }
 # ==================== Case 9 结束 ====================
 
+# ==================== Case 10 开始 ====================
+run_case_10() {
+    local -a CASE_ROWS=(
+        # ID  LM_GiB  YR上限  YR预留  LM盘worker  YRworker  TP  请求数  输入   输出  并发  seed  GPU  LM盘  YR盘
+         '10  120     120     10      8           16        1   192     16384  1     3     42    [0]  [0]   [1]'
+    )
+    local CHUNK_SIZE=256
+    local CASE_ID DRAM_GIB YR_MAX_GIB YR_RESERVE_GIB LM_WORKERS YR_WORKERS
+    local TP REQUESTS INPUT_TOKENS OUTPUT_TOKENS CONCURRENCY SEED CASE_GPU_IDS LM_DISK_IDS YR_DISK_IDS
+
+    load_replay_case "${CASE_ROWS[0]}"
+    [[ $CASE_ID == "$1" ]] || die "Case $1 的参数表编号为 $CASE_ID"
+    run_backends case_10_steps
+}
+
+# 在当前后端执行 Case 10。校验和预览共用同一份配置。
+case_10_steps() {
+    local backend=$1 mode=$2
+    local fill_profile=evalscope_1
+    local measure_profile=evalscope_1
+
+    select_case_backend "$backend"
+    if [[ -n ${MEASURE_SOURCE:-} ]]; then
+        load_measure_source "$backend"
+    fi
+    case $mode in
+        validate) return 0 ;;
+        preview)  preview_ssd_replay "$backend" "$fill_profile" "$measure_profile"; return ;;
+        run)      ;;
+        *)        die "未知执行模式：$mode" ;;
+    esac
+
+    local log_file offset KV_BYTES_PER_TOKEN replay_bytes
+    prepare_case_backend "$backend"
+    mkdir -p -- "$BACKEND_DIR/measure"
+
+    if [[ -z ${MEASURE_SOURCE:-} ]]; then
+        mkdir -p -- "$BACKEND_DIR/fill"
+        # fill（填充轮）：从空缓存开始，验收模式下等写盘完成再停服务。
+        begin_step 启动填充实例; start_services "$backend" fill
+        if (( verify )); then
+            begin_step 计算填充轮KV大小; KV_BYTES_PER_TOKEN=$(kv_bytes_per_token fill)
+        fi
+        begin_step 填充; run_evalscope fill "$fill_profile"
+        if (( verify )); then
+            begin_step 核对填充轮请求; check_replay_requests fill
+            begin_step 等待持久化; wait_for_persistence "$backend"
+        fi
+        begin_step 停止填充实例; stop_services
+    fi
+
+    # measure（测量轮）：复用填充轮的 SSD 缓存目录，重放同一批请求。验收模式下核对本地盘命中。
+    begin_step 启动测量实例; start_services "$backend" measure
+    if (( verify )); then
+        begin_step 核对正式轮KV大小; replay_bytes=$(kv_bytes_per_token measure "${SOURCE_KV_DTYPE:-}")
+        if [[ -n ${MEASURE_SOURCE:-} ]]; then KV_BYTES_PER_TOKEN=$SOURCE_KV_BYTES; fi
+        [[ $replay_bytes == "$KV_BYTES_PER_TOKEN" ]] || die "两轮的 KV 字节数不同：$KV_BYTES_PER_TOKEN → $replay_bytes"
+        log_file="$BACKEND_DIR/logs/measure.vllm.log"
+        offset=$(stat -c %s -- "$log_file") || offset=
+        begin_step 采集测量前指标; snapshot_metrics measure before
+    fi
+    begin_step 正式测量; run_evalscope measure "$measure_profile"
+    if (( verify )); then
+        begin_step 采集测量后指标; snapshot_metrics measure after
+        begin_step 截取测量轮日志
+        # 缺少测量时段日志时留空，由需要日志的检查记录未验证。
+        if [[ -z $offset ]] || ! tail -c "+$((offset + 1))" -- "$log_file" > "$BACKEND_DIR/measure/backend.log"; then
+            : > "$BACKEND_DIR/measure/backend.log"
+        fi
+    fi
+    begin_step 汇总正式轮性能; summarize_performance measure
+    begin_step 停止测量实例; stop_services
+    if (( verify )); then
+        begin_step 核对重放请求; check_replay_requests measure fill
+        begin_step 检查本地盘全命中; check_local_disk_hits "$backend" measure
+    fi
+}
+
+# ==================== Case 10 结束 ====================
+
 
 # 输出干跑配置和三轮实际命令。
 preview_partial_dram() {
@@ -1101,7 +1181,7 @@ usage() {
   --backend <名称>    只测试指定后端，可选 lmcache 或 yrcache。
   --measure-only-from <上次结果目录>
                       复用上次完整运行保留的 SSD 缓存，只执行测量轮，结果另存。
-                      支持 Case 1、2、4、7，默认选执行列表中的这些 Case。
+                      支持 Case 1、2、4、7、10，默认选执行列表中的这些 Case。
   --verify            执行各 Case 的验收并采集所需指标。默认仅运行负载、记录性能。
   --dry-run           校验来源和配置，预览压测命令与执行顺序。
   --cleanup-cache     停服后清理本次创建的 KV 缓存，默认保留。不能与只测量同时使用。
@@ -2522,7 +2602,7 @@ run_backends() {
 # 这些 Case 会在重启后从 SSD 重放；同实例 DRAM 用例需重新填充。
 supports_ssd_replay() {
     case $1 in
-        1|2|4|7) return 0 ;;
+        1|2|4|7|10) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -2575,7 +2655,7 @@ main() {
         [[ $seen != *",$case_id,"* ]] || die "Case $case_id 在执行列表中重复"
         seen+="$case_id,"
         if [[ -n $MEASURE_SOURCE ]] && ! supports_ssd_replay "$case_id"; then
-            die "Case $case_id 不支持跨批次 SSD 复测（支持 1、2、4、7）"
+            die "Case $case_id 不支持跨批次 SSD 复测（支持 1、2、4、7、10）"
         fi
     done
 
