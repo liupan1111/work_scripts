@@ -1738,7 +1738,7 @@ start_services() {
             connector='{"kv_connector":"YRCacheConnector","kv_role":"kv_both","kv_connector_module_path":"yrcache.integration.vllm.yrcache_connector"}'
             vllm_env+=("YRCACHE_CONFIG_FILE=$BACKEND_DIR/config/yrcache.yaml"
                 LLM_USE_MODELSCOPE=True YRCACHE_LOG_LEVEL=INFO)
-            serve+=(--no-enable-prefix-caching --trust-remote-code)
+            serve+=(--trust-remote-code)
             ;;
         *) printf 'Unknown backend: %s\n' "$backend" >&2; return 1 ;;
     esac
