@@ -1,0 +1,8 @@
+case,scenario,lmcache_avg_ttft_ms,yrcache_baseline_avg_ttft_ms,lmcache_status,yrcache_status,lmcache_reason,yrcache_reason,source_run_id
+case4,64-16k-c3-out1,1541.82,1524.38,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case5,64-16k-c3-out1,434.26,529.5,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case6,64-16k-c3-out1,434.93,528.96,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case7,64-16k-c3-out1,1534.37,1523.49,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case8,32-16000-c3-out1,6998.04,7382.28,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case9,32-16000-c16-out1,19714.22,20264.34,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
+case10,192-16k-c3-out1,1961.22,1520.76,COMPLETED,COMPLETED,,,2026_12_14_18_52_perf_test-result
