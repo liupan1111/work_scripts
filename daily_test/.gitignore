@@ -1,0 +1,11 @@
+daily.env
+*.env
+!*.env.example
+__pycache__/
+*.pyc
+.venv*/
+data/
+models/
+runs/
+local_packages/
+*.whl
