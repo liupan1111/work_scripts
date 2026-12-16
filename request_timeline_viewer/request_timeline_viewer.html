@@ -1456,6 +1456,8 @@
         "handle_preemptions",
         "bind_connector_metadata",
         "start_load_kv",
+        "wait_for_layer_load",
+        "save_kv_layer",
         "wait_for_save",
         "get_finished",
         "get_block_ids_with_load_errors",
@@ -1604,6 +1606,24 @@
           );
       }
 
+      function connectorCallLayerName(call) {
+        return String(call.layer_name || "");
+      }
+
+      function connectorCallLayerIndex(call) {
+        return finiteNumber(call.layer_index) ? Number(call.layer_index) : -1;
+      }
+
+      function connectorCallLayerLabel(call) {
+        const layerName = connectorCallLayerName(call);
+        if (!layerName) {
+          return "";
+        }
+        const layerIndex = connectorCallLayerIndex(call);
+        const indexLabel = layerIndex >= 0 ? `layer ${layerIndex}` : "layer";
+        return `${indexLabel} (${shortenId(layerName, 42)})`;
+      }
+
       function connectorCallIdentity(call) {
         const retrieveRequestIds = connectorCallRetrieveRequestIds(call)
           .slice()
@@ -1623,7 +1643,9 @@
           retrieveRequestIds.join(","),
           completedRetrieveRequestIds.join(","),
           prefetchTriggerRequestIds.join(","),
-          completedPrefetchRequestIds.join(",")
+          completedPrefetchRequestIds.join(","),
+          connectorCallLayerName(call),
+          String(connectorCallLayerIndex(call))
         ].join("|");
       }
 
@@ -1942,10 +1964,15 @@
             normalizedConnectorScope(call.scope) === "scheduler"
               ? "schedulerInterface"
               : "workerInterface";
+          const layerwiseSuffix =
+            call.interfaceName === "wait_for_layer_load"
+            || call.interfaceName === "save_kv_layer"
+              ? "（逐层）"
+              : "";
           nextMarkerNumbers[markerGroup] += 1;
           return {
             key: call.key,
-            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${semanticSuffix}`,
+            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${semanticSuffix}${layerwiseSuffix}`,
             markerGroup,
             markerColor: TIMESTAMP_MARKER_GROUPS[markerGroup].color,
             markerNumber: nextMarkerNumbers[markerGroup],
@@ -2501,6 +2528,8 @@
               getFinishedRound: call.call_index,
               eventPhase,
               durationSeconds,
+              layerName: connectorCallLayerName(call),
+              layerIndex: connectorCallLayerIndex(call),
               ...semantic,
               label
             });
@@ -2657,8 +2686,12 @@
 
           addCallStart(
             baseKey,
-            "调用",
-            `${connectorScopeLabel(scope)} · ${interfaceName}`
+            connectorCallLayerName(call) ? "逐层调用" : "调用",
+            `${connectorScopeLabel(scope)} · ${interfaceName}${
+              connectorCallLayerLabel(call)
+                ? ` · ${connectorCallLayerLabel(call)}`
+                : ""
+            }`
           );
           });
 
@@ -2951,22 +2984,25 @@
           ? `${event.markerNumber}. `
           : "";
         if (event.interface) {
+          const layerSuffix = event.layerName
+            ? ` · layer ${event.layerIndex >= 0 ? event.layerIndex : "?"} (${shortenId(event.layerName, 42)})`
+            : "";
           if (event.retrieveTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 RETRIEVE`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 触发 RETRIEVE`;
           }
           if (event.retrieveCompleted) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 感知 RETRIEVE 完成`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 感知 RETRIEVE 完成`;
           }
           if (event.prefetchCompleted) {
             const phase = usesYRCacheInterfaceSemantics()
               ? "感知 prefetch 完成"
               : "prefetch 完成";
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · ${phase}`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · ${phase}`;
           }
           if (event.prefetchTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 prefetch`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 触发 prefetch`;
           }
-          return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · ${event.eventPhase}`;
+          return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · ${event.eventPhase}`;
         }
         if (!finiteNumber(event.stepIndex)) {
           return `${markerPrefix}${event.label}`;
@@ -4028,6 +4064,9 @@
                 <th>
                   ${escapeHtml(connectorScopeLabel(call.scope))}
                   <span class="detail-offset">${escapeHtml(interfaceName)}</span>
+                  ${connectorCallLayerLabel(call)
+                    ? `<span class="detail-offset">${escapeHtml(connectorCallLayerLabel(call))}</span>`
+                    : ""}
                 </th>
                 <td>
                   <span>开始：${formatAbsolute(call.started_wall_s)}</span>
