@@ -197,6 +197,17 @@
       border-color: var(--line);
     }
 
+    #panModeButton[aria-pressed="true"] {
+      color: #0b615c;
+      background: #e3f1ef;
+      border-color: #a7c9c4;
+    }
+
+    #panModeButton[aria-pressed="true"]:hover {
+      background: #d9ebe8;
+      border-color: #8ebbb4;
+    }
+
     .button.icon-only {
       width: 34px;
       padding: 0;
@@ -1300,6 +1311,21 @@
           <option value="yrcache">YRCache 接口语义</option>
         </select>
         <div class="toolbar-spacer"></div>
+        <button
+          class="button quiet"
+          id="panModeButton"
+          type="button"
+          aria-pressed="false"
+          title="开启主时间线拖动平移；也可按住 Shift 拖动"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 11V6a2 2 0 0 0-4 0"></path>
+            <path d="M14 10V4a2 2 0 0 0-4 0"></path>
+            <path d="M10 10.5V6a2 2 0 0 0-4 0"></path>
+            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+          </svg>
+          <span>平移</span>
+        </button>
         <div class="zoom-control">
           <button class="button quiet icon-only" id="zoomOutButton" type="button" title="缩小时间轴" aria-label="缩小时间轴">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -1408,8 +1434,8 @@
         { key: "queued", label: "进入队列", scope: "request" },
         { key: "scheduled", label: "首次调度", scope: "request" },
         { key: "worker_started", label: "Worker 开始", scope: "worker" },
-        { key: "compute_started", label: "计算开始", scope: "worker" },
         { key: "forward_started", label: "Forward 开始", scope: "worker" },
+        { key: "compute_started", label: "计算开始", scope: "worker" },
         { key: "forward_ended", label: "Forward 结束", scope: "worker" },
         { key: "sampling_started", label: "Sampling 开始", scope: "worker" },
         { key: "compute_ended", label: "计算结束", scope: "worker" },
@@ -1456,6 +1482,8 @@
         "handle_preemptions",
         "bind_connector_metadata",
         "start_load_kv",
+        "wait_for_layer_load",
+        "save_kv_layer",
         "wait_for_save",
         "get_finished",
         "get_block_ids_with_load_errors",
@@ -1465,9 +1493,7 @@
         "clear_connector_metadata"
       ];
       const RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX = ":retrieve-trigger";
-      const RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX = ":retrieve-not-triggered";
       const RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX = ":retrieve-completed";
-      const RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX = ":retrieve-uncompleted";
       const PREFETCH_TRIGGER_TIMESTAMP_SUFFIX = ":prefetch-trigger";
       const PREFETCH_COMPLETION_TIMESTAMP_SUFFIX = ":prefetch-completed";
       const CONNECTOR_MODES = Object.freeze({
@@ -1505,6 +1531,7 @@
         filteredInfo: [],
         requestDetailWindow: null,
         canvasBrush: null,
+        canvasDragMode: "select",
         suppressCanvasClick: false
       };
       let viewPreviewFrame = null;
@@ -1558,6 +1585,12 @@
           : [];
       }
 
+      function connectorCallOccursAfterRequestFinished(request, call) {
+        return finiteNumber(request.finishedWall)
+          && finiteNumber(call.started_wall_s)
+          && call.started_wall_s > request.finishedWall;
+      }
+
       function connectorInterfaceIsSynthetic(interfaceName) {
         return interfaceName === "retrieve_submit";
       }
@@ -1600,6 +1633,24 @@
           );
       }
 
+      function connectorCallLayerName(call) {
+        return String(call.layer_name || "");
+      }
+
+      function connectorCallLayerIndex(call) {
+        return finiteNumber(call.layer_index) ? Number(call.layer_index) : -1;
+      }
+
+      function connectorCallLayerLabel(call) {
+        const layerName = connectorCallLayerName(call);
+        if (!layerName) {
+          return "";
+        }
+        const layerIndex = connectorCallLayerIndex(call);
+        const indexLabel = layerIndex >= 0 ? `layer ${layerIndex}` : "layer";
+        return `${indexLabel} (${shortenId(layerName, 42)})`;
+      }
+
       function connectorCallIdentity(call) {
         const retrieveRequestIds = connectorCallRetrieveRequestIds(call)
           .slice()
@@ -1619,7 +1670,9 @@
           retrieveRequestIds.join(","),
           completedRetrieveRequestIds.join(","),
           prefetchTriggerRequestIds.join(","),
-          completedPrefetchRequestIds.join(",")
+          completedPrefetchRequestIds.join(","),
+          connectorCallLayerName(call),
+          String(connectorCallLayerIndex(call))
         ].join("|");
       }
 
@@ -1715,11 +1768,14 @@
         const callsByRequestId = new Map();
         records.forEach((request) => {
           (request.connectorCalls || []).forEach((call) => {
-            const relatedRequestIds = new Set([
+            const explicitRequestIds = new Set([
               ...connectorCallRetrieveRequestIds(call),
               ...connectorCallCompletedRetrieveRequestIds(call),
               ...connectorCallPrefetchTriggerRequestIds(call),
-              ...connectorCallCompletedPrefetchRequestIds(call),
+              ...connectorCallCompletedPrefetchRequestIds(call)
+            ]);
+            const relatedRequestIds = new Set([
+              ...explicitRequestIds,
               ...(Array.isArray(call.request_ids)
                 ? call.request_ids.map(String)
                 : [])
@@ -1730,7 +1786,8 @@
               }
               callsByRequestId.get(requestId).push({
                 call,
-                ownerRequestId: request.requestId
+                ownerRequestId: request.requestId,
+                relatedByRequestIdsOnly: !explicitRequestIds.has(requestId)
               });
             });
           });
@@ -1747,7 +1804,8 @@
             )
             .map((call) => ({
               call,
-              ownerRequestId: request.requestId
+              ownerRequestId: request.requestId,
+              relatedByRequestIdsOnly: false
             })),
           ...(state.connectorCallsByRequestId.get(
             String(request.requestId)
@@ -1763,10 +1821,18 @@
             uniqueCandidates.set(identity, candidate);
           }
         });
-        return [...uniqueCandidates.values()].sort(
-          (left, right) =>
-            left.call.started_wall_s - right.call.started_wall_s
-        );
+        return [...uniqueCandidates.values()]
+          .filter(
+            ({ call, relatedByRequestIdsOnly }) =>
+              !(
+                relatedByRequestIdsOnly
+                && connectorCallOccursAfterRequestFinished(request, call)
+              )
+          )
+          .sort(
+            (left, right) =>
+              left.call.started_wall_s - right.call.started_wall_s
+          );
       }
 
       function updateConnectorTimestampDefinitions(records) {
@@ -1827,22 +1893,16 @@
           }
 
           if (isRetrieveTriggerInterface) {
+            addDefinition(key, "call");
             addDefinition(
               `${key}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
               "retrieve_trigger"
             );
-            addDefinition(
-              `${key}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`,
-              "retrieve_not_triggered"
-            );
           } else if (isRetrieveCompletionInterface) {
+            addDefinition(key, "call");
             addDefinition(
               `${key}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
               "retrieve_completed"
-            );
-            addDefinition(
-              `${key}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`,
-              "retrieve_uncompleted"
             );
           } else {
             addDefinition(key, "call");
@@ -1891,24 +1951,14 @@
         };
         state.connectorTimestampDefinitions = sortedCalls.map((call) => {
           const triggersRetrieve = call.eventKind === "retrieve_trigger";
-          const doesNotTriggerRetrieve =
-            call.eventKind === "retrieve_not_triggered";
           const completesRetrieve = call.eventKind === "retrieve_completed";
-          const doesNotCompleteRetrieve =
-            call.eventKind === "retrieve_uncompleted";
           const triggersPrefetch = call.eventKind === "prefetch_trigger";
           const completesPrefetch = call.eventKind === "prefetch_completed";
           const retrieveTriggerSuffix = triggersRetrieve
             ? "（触发 RETRIEVE）"
             : "";
-          const retrieveNotTriggeredSuffix = doesNotTriggerRetrieve
-            ? "（未触发 RETRIEVE）"
-            : "";
           const retrieveCompletionSuffix = completesRetrieve
             ? "（感知 RETRIEVE 完成）"
-            : "";
-          const retrieveUncompletedSuffix = doesNotCompleteRetrieve
-            ? "（RETRIEVE 未完成）"
             : "";
           const prefetchTriggerSuffix = triggersPrefetch
             ? "（触发 prefetch）"
@@ -1929,8 +1979,10 @@
                     && call.eventKind === "call"
                     ? "（所有调用点）"
                   : ""
-            : `${retrieveTriggerSuffix}${retrieveNotTriggeredSuffix}${retrieveCompletionSuffix}${retrieveUncompletedSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}${
-              call.interfaceName === "get_num_new_matched_tokens"
+            : `${retrieveTriggerSuffix}${retrieveCompletionSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}${
+              (call.interfaceName === "get_num_new_matched_tokens"
+                || call.interfaceName === "start_load_kv"
+                || call.interfaceName === "get_finished")
               && call.eventKind === "call"
                 ? "（所有调用点）"
                 : ""
@@ -1939,10 +1991,15 @@
             normalizedConnectorScope(call.scope) === "scheduler"
               ? "schedulerInterface"
               : "workerInterface";
+          const layerwiseSuffix =
+            call.interfaceName === "wait_for_layer_load"
+            || call.interfaceName === "save_kv_layer"
+              ? "（逐层）"
+              : "";
           nextMarkerNumbers[markerGroup] += 1;
           return {
             key: call.key,
-            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${semanticSuffix}`,
+            label: `${connectorScopeLabel(call.scope)} · ${call.interfaceName}${semanticSuffix}${layerwiseSuffix}`,
             markerGroup,
             markerColor: TIMESTAMP_MARKER_GROUPS[markerGroup].color,
             markerNumber: nextMarkerNumbers[markerGroup],
@@ -1997,6 +2054,7 @@
         zoomLabel: document.getElementById("zoomLabel"),
         zoomOutButton: document.getElementById("zoomOutButton"),
         zoomInButton: document.getElementById("zoomInButton"),
+        panModeButton: document.getElementById("panModeButton"),
         timelineViewport: document.getElementById("timelineViewport"),
         timelineContent: document.getElementById("timelineContent"),
         axis: document.getElementById("axis"),
@@ -2240,6 +2298,7 @@
           timestamps.finished_wall,
           timestamps.finished_wall_s
         );
+        const finishedWall = finiteNumber(finishedAt) ? finishedAt : null;
         const firstTokenAt = wallSeconds(
           timestamps.first_token_wall,
           timestamps.first_token_wall_s
@@ -2278,6 +2337,7 @@
           scheduled: finiteNumber(scheduledAt) ? scheduledAt : null,
           firstToken,
           finished,
+          finishedWall,
           durations,
           workerSteps,
           queueIntervals,
@@ -2475,10 +2535,6 @@
             connectorInterfaceTriggersRetrieve(interfaceName);
           const isRetrieveCompletionInterface =
             connectorInterfaceCompletesRetrieve(interfaceName);
-          const doesNotTriggerRetrieve =
-            isRetrieveTriggerInterface && !triggersRetrieve;
-          const doesNotCompleteRetrieve =
-            isRetrieveCompletionInterface && !completesRetrieve;
           const retrieveTriggerRequestIds =
             connectorCallRetrieveRequestIds(call);
           const completedRetrieveRequestIds =
@@ -2500,6 +2556,8 @@
               getFinishedRound: call.call_index,
               eventPhase,
               durationSeconds,
+              layerName: connectorCallLayerName(call),
+              layerIndex: connectorCallLayerIndex(call),
               ...semantic,
               label
             });
@@ -2558,47 +2616,64 @@
           }
 
           if (isRetrieveCompletionInterface) {
-            const completionKey = completesRetrieve
-              ? `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`
-              : `${baseKey}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`;
-            const eventPhase = completesRetrieve
-              ? "感知 RETRIEVE 完成"
-              : "RETRIEVE 未完成";
             addCallStart(
-              completionKey,
-              eventPhase,
-              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              baseKey,
+              "所有调用点",
+              `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`,
               {
                 retrieveTriggered: false,
                 retrieveNotTriggered: false,
                 retrieveTriggerRequestIds,
-                retrieveCompleted: completesRetrieve,
-                retrieveUncompleted: doesNotCompleteRetrieve,
+                retrieveCompleted: false,
+                retrieveUncompleted: false,
                 completedRetrieveRequestIds
               }
             );
+            if (completesRetrieve) {
+              addCallStart(
+                `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
+                "感知 RETRIEVE 完成",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 感知 RETRIEVE 完成`,
+                {
+                  retrieveTriggered: false,
+                  retrieveNotTriggered: false,
+                  retrieveTriggerRequestIds,
+                  retrieveCompleted: true,
+                  retrieveUncompleted: false,
+                  completedRetrieveRequestIds
+                }
+              );
+            }
             return;
           }
 
           if (isRetrieveTriggerInterface) {
-            const triggerKey = triggersRetrieve
-              ? `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`
-              : `${baseKey}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`;
-            const eventPhase = triggersRetrieve
-              ? "触发 RETRIEVE"
-              : "未触发 RETRIEVE";
             addCallStart(
-              triggerKey,
-              eventPhase,
-              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              baseKey,
+              "所有调用点",
+              `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`,
               {
-                retrieveTriggered: triggersRetrieve,
-                retrieveNotTriggered: doesNotTriggerRetrieve,
+                retrieveTriggered: false,
+                retrieveNotTriggered: false,
                 retrieveTriggerRequestIds,
                 retrieveCompleted: false,
                 retrieveUncompleted: false
               }
             );
+            if (triggersRetrieve) {
+              addCallStart(
+                `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
+                "触发 RETRIEVE",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 触发 RETRIEVE`,
+                {
+                  retrieveTriggered: true,
+                  retrieveNotTriggered: false,
+                  retrieveTriggerRequestIds,
+                  retrieveCompleted: false,
+                  retrieveUncompleted: false
+                }
+              );
+            }
             return;
           }
 
@@ -2639,8 +2714,12 @@
 
           addCallStart(
             baseKey,
-            "调用",
-            `${connectorScopeLabel(scope)} · ${interfaceName}`
+            connectorCallLayerName(call) ? "逐层调用" : "调用",
+            `${connectorScopeLabel(scope)} · ${interfaceName}${
+              connectorCallLayerLabel(call)
+                ? ` · ${connectorCallLayerLabel(call)}`
+                : ""
+            }`
           );
           });
 
@@ -2933,28 +3012,25 @@
           ? `${event.markerNumber}. `
           : "";
         if (event.interface) {
+          const layerSuffix = event.layerName
+            ? ` · layer ${event.layerIndex >= 0 ? event.layerIndex : "?"} (${shortenId(event.layerName, 42)})`
+            : "";
           if (event.retrieveTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 RETRIEVE`;
-          }
-          if (event.retrieveNotTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 未触发 RETRIEVE`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 触发 RETRIEVE`;
           }
           if (event.retrieveCompleted) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 感知 RETRIEVE 完成`;
-          }
-          if (event.retrieveUncompleted) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · RETRIEVE 未完成`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 感知 RETRIEVE 完成`;
           }
           if (event.prefetchCompleted) {
             const phase = usesYRCacheInterfaceSemantics()
               ? "感知 prefetch 完成"
               : "prefetch 完成";
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · ${phase}`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · ${phase}`;
           }
           if (event.prefetchTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 prefetch`;
+            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · 触发 prefetch`;
           }
-          return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · ${event.eventPhase}`;
+          return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface}${layerSuffix} · ${event.eventPhase}`;
         }
         if (!finiteNumber(event.stepIndex)) {
           return `${markerPrefix}${event.label}`;
@@ -3243,7 +3319,7 @@
         });
 
         const brush = state.canvasBrush;
-        if (brush?.active) {
+        if (brush?.active && brush.mode === "select") {
           const selectionX1 = Math.min(brush.startX, brush.currentX);
           const selectionX2 = Math.max(brush.startX, brush.currentX);
           ctx.fillStyle = "rgba(24, 33, 43, 0.2)";
@@ -4016,6 +4092,9 @@
                 <th>
                   ${escapeHtml(connectorScopeLabel(call.scope))}
                   <span class="detail-offset">${escapeHtml(interfaceName)}</span>
+                  ${connectorCallLayerLabel(call)
+                    ? `<span class="detail-offset">${escapeHtml(connectorCallLayerLabel(call))}</span>`
+                    : ""}
                 </th>
                 <td>
                   <span>开始：${formatAbsolute(call.started_wall_s)}</span>
@@ -4427,6 +4506,17 @@
         }
       });
 
+      function syncCanvasDragModeUI() {
+        const panMode = state.canvasDragMode === "pan";
+        elements.panModeButton.setAttribute("aria-pressed", String(panMode));
+        elements.panModeButton.title = panMode
+          ? "主时间线拖动平移已开启；再次点击切回框选放大"
+          : "开启主时间线拖动平移；也可按住 Shift 拖动";
+        if (!state.canvasBrush) {
+          elements.canvas.style.cursor = panMode ? "grab" : "crosshair";
+        }
+      }
+
       function canvasPointerX(event) {
         const rect = elements.canvas.getBoundingClientRect();
         return Math.min(rect.width, Math.max(0, event.clientX - rect.left));
@@ -4437,6 +4527,13 @@
           return;
         }
         const width = elements.canvas.getBoundingClientRect().width;
+        if (brush.mode === "pan") {
+          elements.chartContext.textContent =
+            `平移 ${formatSeconds(state.viewStart - state.t0)} - `
+            + `${formatSeconds(state.viewEnd - state.t0)}`
+            + ` · ${formatSeconds(state.viewEnd - state.viewStart)}`;
+          return;
+        }
         const start = canvasTimeForX(Math.min(brush.startX, brush.currentX), width);
         const end = canvasTimeForX(Math.max(brush.startX, brush.currentX), width);
         elements.chartContext.textContent =
@@ -4449,8 +4546,13 @@
         if (!brush) {
           return;
         }
+        brush.currentX = canvasPointerX(event);
+        if (Math.abs(brush.currentX - brush.startX) >= 4) {
+          brush.active = true;
+        }
         state.canvasBrush = null;
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "crosshair";
         if (elements.canvas.hasPointerCapture?.(event.pointerId)) {
           elements.canvas.releasePointerCapture(event.pointerId);
         }
@@ -4458,16 +4560,21 @@
           updateViewContext();
           return;
         }
-        const width = elements.canvas.getBoundingClientRect().width;
-        const startX = Math.min(brush.startX, brush.currentX);
-        const endX = Math.max(brush.startX, brush.currentX);
-        const start = canvasTimeForX(startX, width);
-        const end = canvasTimeForX(endX, width);
         state.suppressCanvasClick = true;
         window.setTimeout(() => {
           state.suppressCanvasClick = false;
         }, 0);
         hideTooltip();
+        if (brush.mode === "pan") {
+          cancelViewPreview();
+          setViewWindow(state.viewStart, state.viewEnd, true, false);
+          return;
+        }
+        const width = elements.canvas.getBoundingClientRect().width;
+        const startX = Math.min(brush.startX, brush.currentX);
+        const endX = Math.max(brush.startX, brush.currentX);
+        const start = canvasTimeForX(startX, width);
+        const end = canvasTimeForX(endX, width);
         setViewWindow(start, end, true, true);
       }
 
@@ -4476,16 +4583,24 @@
           return;
         }
         const x = canvasPointerX(event);
+        const mode =
+          state.canvasDragMode === "pan" || event.shiftKey ? "pan" : "select";
         state.suppressCanvasClick = false;
         state.canvasBrush = {
+          mode,
           pointerId: event.pointerId,
           startX: x,
           currentX: x,
-          active: false
+          active: false,
+          originStart: state.viewStart,
+          originEnd: state.viewEnd
         };
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor = mode === "pan" ? "grab" : "crosshair";
         if (elements.canvas.setPointerCapture) {
           elements.canvas.setPointerCapture(event.pointerId);
+        }
+        if (mode === "pan") {
+          event.preventDefault();
         }
       });
 
@@ -4502,12 +4617,31 @@
           return;
         }
         hideTooltip();
+        if (brush.mode === "pan") {
+          const width = elements.canvas.getBoundingClientRect().width;
+          const plotWidth = Math.max(1, width - 24);
+          const viewSpan = Math.max(
+            0.001,
+            brush.originEnd - brush.originStart
+          );
+          const delta =
+            ((brush.currentX - brush.startX) / plotWidth) * viewSpan;
+          const nextStart = brush.originStart - delta;
+          elements.canvas.style.cursor = "grabbing";
+          previewViewWindow(nextStart, nextStart + viewSpan);
+          updateCanvasBrushContext(brush);
+          event.preventDefault();
+          return;
+        }
         elements.canvas.style.cursor = "ew-resize";
         updateCanvasBrushContext(brush);
         if (canvasBrushFrame === null) {
           canvasBrushFrame = window.requestAnimationFrame(() => {
             canvasBrushFrame = null;
-            if (state.canvasBrush?.active) {
+            if (
+              state.canvasBrush?.active
+              && state.canvasBrush.mode === "select"
+            ) {
               renderCanvas();
             }
           });
@@ -4519,27 +4653,36 @@
       elements.canvas.addEventListener("pointercancel", (event) => {
         const brush = state.canvasBrush;
         state.canvasBrush = null;
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "crosshair";
         if (brush && elements.canvas.hasPointerCapture?.(event.pointerId)) {
           elements.canvas.releasePointerCapture(event.pointerId);
+        }
+        if (brush?.mode === "pan") {
+          cancelViewPreview();
+          setViewWindow(brush.originStart, brush.originEnd, true, false);
+          return;
         }
         updateViewContext();
         renderCanvas();
       });
 
       elements.canvas.addEventListener("mousemove", (event) => {
-        if (state.canvasBrush?.active) {
+        if (state.canvasBrush) {
           hideTooltip();
           return;
         }
         const point = canvasCoordinates(event);
         const hit = findHit(point.x, point.y);
         if (!hit) {
-          elements.canvas.style.cursor = "default";
+          elements.canvas.style.cursor =
+            state.canvasDragMode === "pan" ? "grab" : "default";
           hideTooltip();
           return;
         }
-        elements.canvas.style.cursor = hit.type === "row" ? "default" : "pointer";
+        elements.canvas.style.cursor = state.canvasDragMode === "pan"
+          ? "grab"
+          : hit.type === "row" ? "default" : "pointer";
         if (hit.type === "timestamp") {
           showTooltip(hit.request, hit.timestampEvent, "timestamp", event.clientX, event.clientY);
         } else {
@@ -4548,7 +4691,8 @@
       });
 
       elements.canvas.addEventListener("mouseleave", () => {
-        elements.canvas.style.cursor = "default";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "default";
         hideTooltip();
       });
       elements.canvas.addEventListener("click", (event) => {
@@ -4565,6 +4709,13 @@
           renderDetails(hit.request);
         }
       });
+
+      elements.panModeButton.addEventListener("click", () => {
+        state.canvasDragMode =
+          state.canvasDragMode === "pan" ? "select" : "pan";
+        syncCanvasDragModeUI();
+      });
+      syncCanvasDragModeUI();
 
       elements.closeDialogButton.addEventListener("click", () => {
         elements.detailsDialog.close();
