@@ -197,6 +197,17 @@
       border-color: var(--line);
     }
 
+    #panModeButton[aria-pressed="true"] {
+      color: #0b615c;
+      background: #e3f1ef;
+      border-color: #a7c9c4;
+    }
+
+    #panModeButton[aria-pressed="true"]:hover {
+      background: #d9ebe8;
+      border-color: #8ebbb4;
+    }
+
     .button.icon-only {
       width: 34px;
       padding: 0;
@@ -1300,6 +1311,21 @@
           <option value="yrcache">YRCache 接口语义</option>
         </select>
         <div class="toolbar-spacer"></div>
+        <button
+          class="button quiet"
+          id="panModeButton"
+          type="button"
+          aria-pressed="false"
+          title="开启主时间线拖动平移；也可按住 Shift 拖动"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 11V6a2 2 0 0 0-4 0"></path>
+            <path d="M14 10V4a2 2 0 0 0-4 0"></path>
+            <path d="M10 10.5V6a2 2 0 0 0-4 0"></path>
+            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+          </svg>
+          <span>平移</span>
+        </button>
         <div class="zoom-control">
           <button class="button quiet icon-only" id="zoomOutButton" type="button" title="缩小时间轴" aria-label="缩小时间轴">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -1505,6 +1531,7 @@
         filteredInfo: [],
         requestDetailWindow: null,
         canvasBrush: null,
+        canvasDragMode: "select",
         suppressCanvasClick: false
       };
       let viewPreviewFrame = null;
@@ -2027,6 +2054,7 @@
         zoomLabel: document.getElementById("zoomLabel"),
         zoomOutButton: document.getElementById("zoomOutButton"),
         zoomInButton: document.getElementById("zoomInButton"),
+        panModeButton: document.getElementById("panModeButton"),
         timelineViewport: document.getElementById("timelineViewport"),
         timelineContent: document.getElementById("timelineContent"),
         axis: document.getElementById("axis"),
@@ -3291,7 +3319,7 @@
         });
 
         const brush = state.canvasBrush;
-        if (brush?.active) {
+        if (brush?.active && brush.mode === "select") {
           const selectionX1 = Math.min(brush.startX, brush.currentX);
           const selectionX2 = Math.max(brush.startX, brush.currentX);
           ctx.fillStyle = "rgba(24, 33, 43, 0.2)";
@@ -4478,6 +4506,17 @@
         }
       });
 
+      function syncCanvasDragModeUI() {
+        const panMode = state.canvasDragMode === "pan";
+        elements.panModeButton.setAttribute("aria-pressed", String(panMode));
+        elements.panModeButton.title = panMode
+          ? "主时间线拖动平移已开启；再次点击切回框选放大"
+          : "开启主时间线拖动平移；也可按住 Shift 拖动";
+        if (!state.canvasBrush) {
+          elements.canvas.style.cursor = panMode ? "grab" : "crosshair";
+        }
+      }
+
       function canvasPointerX(event) {
         const rect = elements.canvas.getBoundingClientRect();
         return Math.min(rect.width, Math.max(0, event.clientX - rect.left));
@@ -4488,6 +4527,13 @@
           return;
         }
         const width = elements.canvas.getBoundingClientRect().width;
+        if (brush.mode === "pan") {
+          elements.chartContext.textContent =
+            `平移 ${formatSeconds(state.viewStart - state.t0)} - `
+            + `${formatSeconds(state.viewEnd - state.t0)}`
+            + ` · ${formatSeconds(state.viewEnd - state.viewStart)}`;
+          return;
+        }
         const start = canvasTimeForX(Math.min(brush.startX, brush.currentX), width);
         const end = canvasTimeForX(Math.max(brush.startX, brush.currentX), width);
         elements.chartContext.textContent =
@@ -4500,8 +4546,13 @@
         if (!brush) {
           return;
         }
+        brush.currentX = canvasPointerX(event);
+        if (Math.abs(brush.currentX - brush.startX) >= 4) {
+          brush.active = true;
+        }
         state.canvasBrush = null;
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "crosshair";
         if (elements.canvas.hasPointerCapture?.(event.pointerId)) {
           elements.canvas.releasePointerCapture(event.pointerId);
         }
@@ -4509,16 +4560,21 @@
           updateViewContext();
           return;
         }
-        const width = elements.canvas.getBoundingClientRect().width;
-        const startX = Math.min(brush.startX, brush.currentX);
-        const endX = Math.max(brush.startX, brush.currentX);
-        const start = canvasTimeForX(startX, width);
-        const end = canvasTimeForX(endX, width);
         state.suppressCanvasClick = true;
         window.setTimeout(() => {
           state.suppressCanvasClick = false;
         }, 0);
         hideTooltip();
+        if (brush.mode === "pan") {
+          cancelViewPreview();
+          setViewWindow(state.viewStart, state.viewEnd, true, false);
+          return;
+        }
+        const width = elements.canvas.getBoundingClientRect().width;
+        const startX = Math.min(brush.startX, brush.currentX);
+        const endX = Math.max(brush.startX, brush.currentX);
+        const start = canvasTimeForX(startX, width);
+        const end = canvasTimeForX(endX, width);
         setViewWindow(start, end, true, true);
       }
 
@@ -4527,16 +4583,24 @@
           return;
         }
         const x = canvasPointerX(event);
+        const mode =
+          state.canvasDragMode === "pan" || event.shiftKey ? "pan" : "select";
         state.suppressCanvasClick = false;
         state.canvasBrush = {
+          mode,
           pointerId: event.pointerId,
           startX: x,
           currentX: x,
-          active: false
+          active: false,
+          originStart: state.viewStart,
+          originEnd: state.viewEnd
         };
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor = mode === "pan" ? "grab" : "crosshair";
         if (elements.canvas.setPointerCapture) {
           elements.canvas.setPointerCapture(event.pointerId);
+        }
+        if (mode === "pan") {
+          event.preventDefault();
         }
       });
 
@@ -4553,12 +4617,31 @@
           return;
         }
         hideTooltip();
+        if (brush.mode === "pan") {
+          const width = elements.canvas.getBoundingClientRect().width;
+          const plotWidth = Math.max(1, width - 24);
+          const viewSpan = Math.max(
+            0.001,
+            brush.originEnd - brush.originStart
+          );
+          const delta =
+            ((brush.currentX - brush.startX) / plotWidth) * viewSpan;
+          const nextStart = brush.originStart - delta;
+          elements.canvas.style.cursor = "grabbing";
+          previewViewWindow(nextStart, nextStart + viewSpan);
+          updateCanvasBrushContext(brush);
+          event.preventDefault();
+          return;
+        }
         elements.canvas.style.cursor = "ew-resize";
         updateCanvasBrushContext(brush);
         if (canvasBrushFrame === null) {
           canvasBrushFrame = window.requestAnimationFrame(() => {
             canvasBrushFrame = null;
-            if (state.canvasBrush?.active) {
+            if (
+              state.canvasBrush?.active
+              && state.canvasBrush.mode === "select"
+            ) {
               renderCanvas();
             }
           });
@@ -4570,27 +4653,36 @@
       elements.canvas.addEventListener("pointercancel", (event) => {
         const brush = state.canvasBrush;
         state.canvasBrush = null;
-        elements.canvas.style.cursor = "crosshair";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "crosshair";
         if (brush && elements.canvas.hasPointerCapture?.(event.pointerId)) {
           elements.canvas.releasePointerCapture(event.pointerId);
+        }
+        if (brush?.mode === "pan") {
+          cancelViewPreview();
+          setViewWindow(brush.originStart, brush.originEnd, true, false);
+          return;
         }
         updateViewContext();
         renderCanvas();
       });
 
       elements.canvas.addEventListener("mousemove", (event) => {
-        if (state.canvasBrush?.active) {
+        if (state.canvasBrush) {
           hideTooltip();
           return;
         }
         const point = canvasCoordinates(event);
         const hit = findHit(point.x, point.y);
         if (!hit) {
-          elements.canvas.style.cursor = "default";
+          elements.canvas.style.cursor =
+            state.canvasDragMode === "pan" ? "grab" : "default";
           hideTooltip();
           return;
         }
-        elements.canvas.style.cursor = hit.type === "row" ? "default" : "pointer";
+        elements.canvas.style.cursor = state.canvasDragMode === "pan"
+          ? "grab"
+          : hit.type === "row" ? "default" : "pointer";
         if (hit.type === "timestamp") {
           showTooltip(hit.request, hit.timestampEvent, "timestamp", event.clientX, event.clientY);
         } else {
@@ -4599,7 +4691,8 @@
       });
 
       elements.canvas.addEventListener("mouseleave", () => {
-        elements.canvas.style.cursor = "default";
+        elements.canvas.style.cursor =
+          state.canvasDragMode === "pan" ? "grab" : "default";
         hideTooltip();
       });
       elements.canvas.addEventListener("click", (event) => {
@@ -4616,6 +4709,13 @@
           renderDetails(hit.request);
         }
       });
+
+      elements.panModeButton.addEventListener("click", () => {
+        state.canvasDragMode =
+          state.canvasDragMode === "pan" ? "select" : "pan";
+        syncCanvasDragModeUI();
+      });
+      syncCanvasDragModeUI();
 
       elements.closeDialogButton.addEventListener("click", () => {
         elements.detailsDialog.close();
