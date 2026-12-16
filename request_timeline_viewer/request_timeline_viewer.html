@@ -1408,8 +1408,8 @@
         { key: "queued", label: "进入队列", scope: "request" },
         { key: "scheduled", label: "首次调度", scope: "request" },
         { key: "worker_started", label: "Worker 开始", scope: "worker" },
-        { key: "compute_started", label: "计算开始", scope: "worker" },
         { key: "forward_started", label: "Forward 开始", scope: "worker" },
+        { key: "compute_started", label: "计算开始", scope: "worker" },
         { key: "forward_ended", label: "Forward 结束", scope: "worker" },
         { key: "sampling_started", label: "Sampling 开始", scope: "worker" },
         { key: "compute_ended", label: "计算结束", scope: "worker" },
@@ -1465,9 +1465,7 @@
         "clear_connector_metadata"
       ];
       const RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX = ":retrieve-trigger";
-      const RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX = ":retrieve-not-triggered";
       const RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX = ":retrieve-completed";
-      const RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX = ":retrieve-uncompleted";
       const PREFETCH_TRIGGER_TIMESTAMP_SUFFIX = ":prefetch-trigger";
       const PREFETCH_COMPLETION_TIMESTAMP_SUFFIX = ":prefetch-completed";
       const CONNECTOR_MODES = Object.freeze({
@@ -1556,6 +1554,12 @@
         return Array.isArray(call.prefetch_completed_request_ids)
           ? call.prefetch_completed_request_ids.map(String)
           : [];
+      }
+
+      function connectorCallOccursAfterRequestFinished(request, call) {
+        return finiteNumber(request.finishedWall)
+          && finiteNumber(call.started_wall_s)
+          && call.started_wall_s > request.finishedWall;
       }
 
       function connectorInterfaceIsSynthetic(interfaceName) {
@@ -1715,11 +1719,14 @@
         const callsByRequestId = new Map();
         records.forEach((request) => {
           (request.connectorCalls || []).forEach((call) => {
-            const relatedRequestIds = new Set([
+            const explicitRequestIds = new Set([
               ...connectorCallRetrieveRequestIds(call),
               ...connectorCallCompletedRetrieveRequestIds(call),
               ...connectorCallPrefetchTriggerRequestIds(call),
-              ...connectorCallCompletedPrefetchRequestIds(call),
+              ...connectorCallCompletedPrefetchRequestIds(call)
+            ]);
+            const relatedRequestIds = new Set([
+              ...explicitRequestIds,
               ...(Array.isArray(call.request_ids)
                 ? call.request_ids.map(String)
                 : [])
@@ -1730,7 +1737,8 @@
               }
               callsByRequestId.get(requestId).push({
                 call,
-                ownerRequestId: request.requestId
+                ownerRequestId: request.requestId,
+                relatedByRequestIdsOnly: !explicitRequestIds.has(requestId)
               });
             });
           });
@@ -1747,7 +1755,8 @@
             )
             .map((call) => ({
               call,
-              ownerRequestId: request.requestId
+              ownerRequestId: request.requestId,
+              relatedByRequestIdsOnly: false
             })),
           ...(state.connectorCallsByRequestId.get(
             String(request.requestId)
@@ -1763,10 +1772,18 @@
             uniqueCandidates.set(identity, candidate);
           }
         });
-        return [...uniqueCandidates.values()].sort(
-          (left, right) =>
-            left.call.started_wall_s - right.call.started_wall_s
-        );
+        return [...uniqueCandidates.values()]
+          .filter(
+            ({ call, relatedByRequestIdsOnly }) =>
+              !(
+                relatedByRequestIdsOnly
+                && connectorCallOccursAfterRequestFinished(request, call)
+              )
+          )
+          .sort(
+            (left, right) =>
+              left.call.started_wall_s - right.call.started_wall_s
+          );
       }
 
       function updateConnectorTimestampDefinitions(records) {
@@ -1827,22 +1844,16 @@
           }
 
           if (isRetrieveTriggerInterface) {
+            addDefinition(key, "call");
             addDefinition(
               `${key}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
               "retrieve_trigger"
             );
-            addDefinition(
-              `${key}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`,
-              "retrieve_not_triggered"
-            );
           } else if (isRetrieveCompletionInterface) {
+            addDefinition(key, "call");
             addDefinition(
               `${key}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
               "retrieve_completed"
-            );
-            addDefinition(
-              `${key}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`,
-              "retrieve_uncompleted"
             );
           } else {
             addDefinition(key, "call");
@@ -1891,24 +1902,14 @@
         };
         state.connectorTimestampDefinitions = sortedCalls.map((call) => {
           const triggersRetrieve = call.eventKind === "retrieve_trigger";
-          const doesNotTriggerRetrieve =
-            call.eventKind === "retrieve_not_triggered";
           const completesRetrieve = call.eventKind === "retrieve_completed";
-          const doesNotCompleteRetrieve =
-            call.eventKind === "retrieve_uncompleted";
           const triggersPrefetch = call.eventKind === "prefetch_trigger";
           const completesPrefetch = call.eventKind === "prefetch_completed";
           const retrieveTriggerSuffix = triggersRetrieve
             ? "（触发 RETRIEVE）"
             : "";
-          const retrieveNotTriggeredSuffix = doesNotTriggerRetrieve
-            ? "（未触发 RETRIEVE）"
-            : "";
           const retrieveCompletionSuffix = completesRetrieve
             ? "（感知 RETRIEVE 完成）"
-            : "";
-          const retrieveUncompletedSuffix = doesNotCompleteRetrieve
-            ? "（RETRIEVE 未完成）"
             : "";
           const prefetchTriggerSuffix = triggersPrefetch
             ? "（触发 prefetch）"
@@ -1929,8 +1930,10 @@
                     && call.eventKind === "call"
                     ? "（所有调用点）"
                   : ""
-            : `${retrieveTriggerSuffix}${retrieveNotTriggeredSuffix}${retrieveCompletionSuffix}${retrieveUncompletedSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}${
-              call.interfaceName === "get_num_new_matched_tokens"
+            : `${retrieveTriggerSuffix}${retrieveCompletionSuffix}${prefetchTriggerSuffix}${prefetchCompletionSuffix}${
+              (call.interfaceName === "get_num_new_matched_tokens"
+                || call.interfaceName === "start_load_kv"
+                || call.interfaceName === "get_finished")
               && call.eventKind === "call"
                 ? "（所有调用点）"
                 : ""
@@ -2240,6 +2243,7 @@
           timestamps.finished_wall,
           timestamps.finished_wall_s
         );
+        const finishedWall = finiteNumber(finishedAt) ? finishedAt : null;
         const firstTokenAt = wallSeconds(
           timestamps.first_token_wall,
           timestamps.first_token_wall_s
@@ -2278,6 +2282,7 @@
           scheduled: finiteNumber(scheduledAt) ? scheduledAt : null,
           firstToken,
           finished,
+          finishedWall,
           durations,
           workerSteps,
           queueIntervals,
@@ -2475,10 +2480,6 @@
             connectorInterfaceTriggersRetrieve(interfaceName);
           const isRetrieveCompletionInterface =
             connectorInterfaceCompletesRetrieve(interfaceName);
-          const doesNotTriggerRetrieve =
-            isRetrieveTriggerInterface && !triggersRetrieve;
-          const doesNotCompleteRetrieve =
-            isRetrieveCompletionInterface && !completesRetrieve;
           const retrieveTriggerRequestIds =
             connectorCallRetrieveRequestIds(call);
           const completedRetrieveRequestIds =
@@ -2558,47 +2559,64 @@
           }
 
           if (isRetrieveCompletionInterface) {
-            const completionKey = completesRetrieve
-              ? `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`
-              : `${baseKey}${RETRIEVE_UNCOMPLETED_TIMESTAMP_SUFFIX}`;
-            const eventPhase = completesRetrieve
-              ? "感知 RETRIEVE 完成"
-              : "RETRIEVE 未完成";
             addCallStart(
-              completionKey,
-              eventPhase,
-              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              baseKey,
+              "所有调用点",
+              `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`,
               {
                 retrieveTriggered: false,
                 retrieveNotTriggered: false,
                 retrieveTriggerRequestIds,
-                retrieveCompleted: completesRetrieve,
-                retrieveUncompleted: doesNotCompleteRetrieve,
+                retrieveCompleted: false,
+                retrieveUncompleted: false,
                 completedRetrieveRequestIds
               }
             );
+            if (completesRetrieve) {
+              addCallStart(
+                `${baseKey}${RETRIEVE_COMPLETION_TIMESTAMP_SUFFIX}`,
+                "感知 RETRIEVE 完成",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 感知 RETRIEVE 完成`,
+                {
+                  retrieveTriggered: false,
+                  retrieveNotTriggered: false,
+                  retrieveTriggerRequestIds,
+                  retrieveCompleted: true,
+                  retrieveUncompleted: false,
+                  completedRetrieveRequestIds
+                }
+              );
+            }
             return;
           }
 
           if (isRetrieveTriggerInterface) {
-            const triggerKey = triggersRetrieve
-              ? `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`
-              : `${baseKey}${RETRIEVE_NOT_TRIGGERED_TIMESTAMP_SUFFIX}`;
-            const eventPhase = triggersRetrieve
-              ? "触发 RETRIEVE"
-              : "未触发 RETRIEVE";
             addCallStart(
-              triggerKey,
-              eventPhase,
-              `${connectorScopeLabel(scope)} · ${interfaceName} · ${eventPhase}`,
+              baseKey,
+              "所有调用点",
+              `${connectorScopeLabel(scope)} · ${interfaceName}（所有调用点）`,
               {
-                retrieveTriggered: triggersRetrieve,
-                retrieveNotTriggered: doesNotTriggerRetrieve,
+                retrieveTriggered: false,
+                retrieveNotTriggered: false,
                 retrieveTriggerRequestIds,
                 retrieveCompleted: false,
                 retrieveUncompleted: false
               }
             );
+            if (triggersRetrieve) {
+              addCallStart(
+                `${baseKey}${RETRIEVE_TRIGGER_TIMESTAMP_SUFFIX}`,
+                "触发 RETRIEVE",
+                `${connectorScopeLabel(scope)} · ${interfaceName} · 触发 RETRIEVE`,
+                {
+                  retrieveTriggered: true,
+                  retrieveNotTriggered: false,
+                  retrieveTriggerRequestIds,
+                  retrieveCompleted: false,
+                  retrieveUncompleted: false
+                }
+              );
+            }
             return;
           }
 
@@ -2936,14 +2954,8 @@
           if (event.retrieveTriggered) {
             return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 触发 RETRIEVE`;
           }
-          if (event.retrieveNotTriggered) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 未触发 RETRIEVE`;
-          }
           if (event.retrieveCompleted) {
             return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · 感知 RETRIEVE 完成`;
-          }
-          if (event.retrieveUncompleted) {
-            return `${markerPrefix}${connectorScopeLabel(event.connectorScope)} · ${event.interface} · RETRIEVE 未完成`;
           }
           if (event.prefetchCompleted) {
             const phase = usesYRCacheInterfaceSemantics()
