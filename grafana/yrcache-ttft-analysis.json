@@ -1211,7 +1211,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 12,
         "x": 0,
         "y": 34
       },
@@ -1272,8 +1272,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 12,
+        "x": 12,
         "y": 34
       },
       "id": 131,
@@ -1306,62 +1306,6 @@
         }
       ],
       "title": "KVCache 命中率",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "cf5zm84e41v5se"
-      },
-      "description": "三层命中构成(chunk 级口径): 分子为各层索引命中次数, 分母统一为内存层探测总数(每 chunk 必探); 三层之和=chunk 总命中率。共享存储未部署时无数据。",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 10,
-            "lineWidth": 1,
-            "showPoints": "never"
-          },
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 34
-      },
-      "id": 133,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (service_name) (rate(yrcache_dram_lookup_hits_total{service_name=~\"$service_name\"}[$__rate_interval])) / (sum by (service_name) (rate(yrcache_dram_lookup_total{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "内存层命中率",
-          "refId": "A"
-        },
-        {
-          "expr": "sum by (service_name) (rate(yrcache_ssd_lookup_hits_total{service_name=~\"$service_name\"}[$__rate_interval])) / (sum by (service_name) (rate(yrcache_dram_lookup_total{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "本地SSD层命中率",
-          "refId": "B"
-        },
-        {
-          "expr": "sum by (service_name) (rate(yrcache_shared_storage_lookup_hits_total{service_name=~\"$service_name\"}[$__rate_interval])) / (sum by (service_name) (rate(yrcache_dram_lookup_total{service_name=~\"$service_name\"}[$__rate_interval])))",
-          "legendFormat": "共享存储层命中率",
-          "refId": "C"
-        }
-      ],
-      "title": "YRCache token命中率构成",
       "type": "timeseries"
     },
     {
