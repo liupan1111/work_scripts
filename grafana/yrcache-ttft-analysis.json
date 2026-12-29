@@ -88,7 +88,7 @@
       "pluginVersion": "12.2.1",
       "targets": [
         {
-          "expr": "count(count by (worker_ip) (yrcache_client_lookup_lat_count{job=\"yrcache\", service_name=~\"$service_name\"}))",
+          "expr": "count(count by (worker_ip) (yrcache_node_info{job=\"yrcache\", service_name=~\"$service_name\"}))",
           "refId": "A"
         }
       ],
@@ -100,7 +100,7 @@
         "type": "prometheus",
         "uid": "cf5zm84e41v5se"
       },
-      "description": "当前活跃工作的 worker 数量",
+      "description": "按 yrcache_node_info 时序统计所选服务的在线 worker 数量",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -149,11 +149,11 @@
       "pluginVersion": "12.2.1",
       "targets": [
         {
-          "expr": "count(count by (worker_ip, worker_id, rank_id) (yrcache_client_lookup_lat_count{job=\"yrcache\", service_name=~\"$service_name\"}))",
+          "expr": "count(yrcache_node_info{job=\"yrcache\", service_name=~\"$service_name\"})",
           "refId": "A"
         }
       ],
-      "title": "工作的worker数",
+      "title": "在线 worker 数",
       "type": "stat"
     },
     {
